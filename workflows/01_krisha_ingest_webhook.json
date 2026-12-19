@@ -1,5 +1,6 @@
 {
-  "name": "Krisha 1: Приём из Krisha Lite → Таблица Postgres",
+  "id": "KrishaWfIngest01",
+  "name": "Krisha 1: Приём из Krisha Lite → Таблица",
   "nodes": [
     {
       "parameters": {
@@ -8,11 +9,12 @@
         "responseMode": "lastNode",
         "options": {}
       },
-      "id": "wh-ingest",
+      "id": "wh-krisha-ingest",
       "name": "Webhook (Krisha Lite)",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [220, 260]
+      "position": [220, 260],
+      "webhookId": "krisha-watch-webhook"
     },
     {
       "parameters": {
@@ -27,38 +29,68 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "CREATE TABLE IF NOT EXISTS krisha_watchlist (watch_key TEXT PRIMARY KEY, item_type TEXT NOT NULL, channel_id TEXT NOT NULL, label TEXT NOT NULL, advert_id TEXT DEFAULT '', last_price BIGINT DEFAULT 0, filter_json JSONB DEFAULT '{}'::jsonb, seen_ids JSONB DEFAULT '[]'::jsonb, created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW());\nINSERT INTO krisha_watchlist (watch_key, item_type, channel_id, label, advert_id, last_price, filter_json, seen_ids, updated_at)\nVALUES ('{{ $json.watch_key.replace(/'/g, \"''\") }}', '{{ $json.item_type }}', '{{ $json.channel_id }}', '{{ $json.label.replace(/'/g, \"''\") }}', '{{ $json.advert_id }}', {{ $json.last_price || 0 }}, '{{ JSON.stringify($json.filter_json || {}).replace(/'/g, \"''\") }}'::jsonb, '{{ JSON.stringify($json.seen_ids || []).replace(/'/g, \"''\") }}'::jsonb, NOW())\nON CONFLICT (watch_key) DO UPDATE SET last_price = EXCLUDED.last_price, filter_json = EXCLUDED.filter_json, seen_ids = EXCLUDED.seen_ids, label = EXCLUDED.label, updated_at = NOW();",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "KrishaWatch00001",
+          "mode": "list",
+          "cachedResultName": "krisha_watchlist",
+          "cachedResultUrl": "/projects/QvXhDMKnBtU28yWl/datatables/KrishaWatch00001"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "watch_key",
+              "keyValue": "={{ $json.watch_key }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "watch_key": "={{ $json.watch_key }}",
+            "item_type": "={{ $json.item_type }}",
+            "channel_id": "={{ $json.channel_id }}",
+            "label": "={{ $json.label }}",
+            "advert_id": "={{ $json.advert_id }}",
+            "last_price": "={{ $json.last_price }}",
+            "filter_json": "={{ JSON.stringify($json.filter_json || {}) }}",
+            "seen_ids": "={{ JSON.stringify($json.seen_ids || []) }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {"id": "watch_key", "displayName": "watch_key", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false},
+            {"id": "item_type", "displayName": "item_type", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false},
+            {"id": "channel_id", "displayName": "channel_id", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false},
+            {"id": "label", "displayName": "label", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false},
+            {"id": "advert_id", "displayName": "advert_id", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false},
+            {"id": "last_price", "displayName": "last_price", "required": false, "defaultMatch": false, "display": true, "type": "number", "readOnly": false, "removed": false},
+            {"id": "filter_json", "displayName": "filter_json", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false},
+            {"id": "seen_ids", "displayName": "seen_ids", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false}
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
         "options": {}
       },
-      "id": "pg-upsert",
-      "name": "Postgres: Сохранить в krisha_watchlist",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
+      "id": "dt-upsert",
+      "name": "n8n Table: Сохранить в krisha_watchlist",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
       "position": [720, 260]
     },
     {
       "parameters": {
-        "method": "POST",
-        "url": "http://mattermost:8065/api/v4/posts",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "Authorization",
-              "value": "Bearer YOUR_MATTERMOST_BOT_TOKEN"
-            }
-          ]
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ channel_id: $('Krisha: Подготовить запись').item.json.channel_id, message: $('Krisha: Подготовить запись').item.json.mattermostText }) }}",
-        "options": {}
+        "channelId": "={{ $('Krisha: Подготовить запись').item.json.channel_id }}",
+        "message": "={{ $('Krisha: Подготовить запись').item.json.mattermostText }}",
+        "attachments": [],
+        "otherOptions": {}
       },
       "id": "mm-confirm",
-      "name": "Mattermost: Подтверждение в канал",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "name": "Mattermost: Подтверждение",
+      "type": "n8n-nodes-base.mattermost",
+      "typeVersion": 1,
       "position": [980, 260]
     }
   ],
@@ -67,10 +99,10 @@
       "main": [[{ "node": "Krisha: Подготовить запись", "type": "main", "index": 0 }]]
     },
     "Krisha: Подготовить запись": {
-      "main": [[{ "node": "Postgres: Сохранить в krisha_watchlist", "type": "main", "index": 0 }]]
+      "main": [[{ "node": "n8n Table: Сохранить в krisha_watchlist", "type": "main", "index": 0 }]]
     },
-    "Postgres: Сохранить в krisha_watchlist": {
-      "main": [[{ "node": "Mattermost: Подтверждение в канал", "type": "main", "index": 0 }]]
+    "n8n Table: Сохранить в krisha_watchlist": {
+      "main": [[{ "node": "Mattermost: Подтверждение", "type": "main", "index": 0 }]]
     }
   },
   "active": false,

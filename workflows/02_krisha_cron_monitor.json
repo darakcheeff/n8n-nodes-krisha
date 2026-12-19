@@ -1,5 +1,6 @@
 {
-  "name": "Krisha 2: Cron-мониторинг → Уведомления в Mattermost",
+  "id": "KrishaWfCron0002",
+  "name": "Krisha 2: Cron-мониторинг → Mattermost",
   "nodes": [
     {
       "parameters": {
@@ -20,14 +21,20 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT watch_key, item_type, channel_id, label, advert_id, last_price, filter_json, seen_ids FROM krisha_watchlist;",
-        "options": {}
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "KrishaWatch00001",
+          "mode": "list",
+          "cachedResultName": "krisha_watchlist",
+          "cachedResultUrl": "/projects/QvXhDMKnBtU28yWl/datatables/KrishaWatch00001"
+        },
+        "returnAll": true
       },
-      "id": "pg-select",
-      "name": "Postgres: Загрузить krisha_watchlist",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
+      "id": "dt-get-all",
+      "name": "n8n Table: Прочитать krisha_watchlist",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
       "position": [440, 260]
     },
     {
@@ -36,60 +43,78 @@
         "operation": "checkWatchRow"
       },
       "id": "krisha-check-row",
-      "name": "Krisha: Проверить строку",
+      "name": "Krisha: Проверить обновления",
       "type": "n8n-nodes-krisha.krisha",
       "typeVersion": 1,
       "position": [700, 260]
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "UPDATE krisha_watchlist SET last_price = CASE WHEN item_type = 'advert' AND {{ $json.new_last_price || 0 }} > 0 THEN {{ $json.new_last_price || 0 }} ELSE last_price END, seen_ids = CASE WHEN item_type = 'search' THEN '{{ JSON.stringify($json.new_seen_ids || []).replace(/'/g, \"''\") }}'::jsonb ELSE seen_ids END, updated_at = NOW() WHERE watch_key = '{{ $json.watch_key.replace(/'/g, \"''\") }}';",
-        "options": {}
-      },
-      "id": "pg-update",
-      "name": "Postgres: Обновить состояние",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [960, 180]
-    },
-    {
-      "parameters": {
-        "method": "POST",
-        "url": "http://mattermost:8065/api/v4/posts",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "KrishaWatch00001",
+          "mode": "list",
+          "cachedResultName": "krisha_watchlist",
+          "cachedResultUrl": "/projects/QvXhDMKnBtU28yWl/datatables/KrishaWatch00001"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
             {
-              "name": "Authorization",
-              "value": "Bearer YOUR_MATTERMOST_BOT_TOKEN"
+              "keyName": "watch_key",
+              "keyValue": "={{ $json.watch_key }}"
             }
           ]
         },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ channel_id: $json.channel_id, message: $json.mattermostText }) }}",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "last_price": "={{ $json.new_last_price }}",
+            "seen_ids": "={{ JSON.stringify($json.new_seen_ids || []) }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {"id": "last_price", "displayName": "last_price", "required": false, "defaultMatch": false, "display": true, "type": "number", "readOnly": false, "removed": false},
+            {"id": "seen_ids", "displayName": "seen_ids", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false}
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
         "options": {}
       },
-      "id": "mm-notify",
-      "name": "Mattermost: Отправить в канал",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [960, 360]
+      "id": "dt-update",
+      "name": "n8n Table: Обновить состояние",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [960, 170]
+    },
+    {
+      "parameters": {
+        "channelId": "={{ $json.channel_id }}",
+        "message": "={{ $json.mattermostText }}",
+        "attachments": [],
+        "otherOptions": {}
+      },
+      "id": "mm-alert",
+      "name": "Mattermost: Отправить уведомление",
+      "type": "n8n-nodes-base.mattermost",
+      "typeVersion": 1,
+      "position": [960, 350]
     }
   ],
   "connections": {
     "Cron: Каждые 15 минут": {
-      "main": [[{ "node": "Postgres: Загрузить krisha_watchlist", "type": "main", "index": 0 }]]
+      "main": [[{ "node": "n8n Table: Прочитать krisha_watchlist", "type": "main", "index": 0 }]]
     },
-    "Postgres: Загрузить krisha_watchlist": {
-      "main": [[{ "node": "Krisha: Проверить строку", "type": "main", "index": 0 }]]
+    "n8n Table: Прочитать krisha_watchlist": {
+      "main": [[{ "node": "Krisha: Проверить обновления", "type": "main", "index": 0 }]]
     },
-    "Krisha: Проверить строку": {
+    "Krisha: Проверить обновления": {
       "main": [
         [
-          { "node": "Postgres: Обновить состояние", "type": "main", "index": 0 },
-          { "node": "Mattermost: Отправить в канал", "type": "main", "index": 0 }
+          { "node": "n8n Table: Обновить состояние", "type": "main", "index": 0 },
+          { "node": "Mattermost: Отправить уведомление", "type": "main", "index": 0 }
         ]
       ]
     }
