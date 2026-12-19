@@ -1,0 +1,99 @@
+{
+  "name": "Krisha 2: Cron-мониторинг → Уведомления в Mattermost",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "cron-15m",
+      "name": "Cron: Каждые 15 минут",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 260]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT watch_key, item_type, channel_id, label, advert_id, last_price, filter_json, seen_ids FROM krisha_watchlist;",
+        "options": {}
+      },
+      "id": "pg-select",
+      "name": "Postgres: Загрузить krisha_watchlist",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [440, 260]
+    },
+    {
+      "parameters": {
+        "resource": "watchlist",
+        "operation": "checkWatchRow"
+      },
+      "id": "krisha-check-row",
+      "name": "Krisha: Проверить строку",
+      "type": "n8n-nodes-krisha.krisha",
+      "typeVersion": 1,
+      "position": [700, 260]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE krisha_watchlist SET last_price = CASE WHEN item_type = 'advert' AND {{ $json.new_last_price || 0 }} > 0 THEN {{ $json.new_last_price || 0 }} ELSE last_price END, seen_ids = CASE WHEN item_type = 'search' THEN '{{ JSON.stringify($json.new_seen_ids || []).replace(/'/g, \"''\") }}'::jsonb ELSE seen_ids END, updated_at = NOW() WHERE watch_key = '{{ $json.watch_key.replace(/'/g, \"''\") }}';",
+        "options": {}
+      },
+      "id": "pg-update",
+      "name": "Postgres: Обновить состояние",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [960, 180]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://mattermost:8065/api/v4/posts",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_MATTERMOST_BOT_TOKEN"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ channel_id: $json.channel_id, message: $json.mattermostText }) }}",
+        "options": {}
+      },
+      "id": "mm-notify",
+      "name": "Mattermost: Отправить в канал",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [960, 360]
+    }
+  ],
+  "connections": {
+    "Cron: Каждые 15 минут": {
+      "main": [[{ "node": "Postgres: Загрузить krisha_watchlist", "type": "main", "index": 0 }]]
+    },
+    "Postgres: Загрузить krisha_watchlist": {
+      "main": [[{ "node": "Krisha: Проверить строку", "type": "main", "index": 0 }]]
+    },
+    "Krisha: Проверить строку": {
+      "main": [
+        [
+          { "node": "Postgres: Обновить состояние", "type": "main", "index": 0 },
+          { "node": "Mattermost: Отправить в канал", "type": "main", "index": 0 }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" }
+}

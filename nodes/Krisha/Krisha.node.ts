@@ -115,19 +115,29 @@ export class Krisha implements INodeType {
 				displayOptions: { show: { resource: ['watchlist'] } },
 				options: [
 					{
-						name: 'Add / Update From Krisha Lite Webhook',
-						value: 'addFromWebhook',
-						description: 'Accepts shared advert or saved search JSON from Krisha Lite app',
+						name: 'Prepare Watch Item (For DB Table)',
+						value: 'prepareWatchItem',
+						description: 'Normalizes Krisha Lite webhook payload (with channelId) and fetches initial price/baseline IDs for DB insert',
 					},
 					{
-						name: 'Check Updates (New Adverts & Price Drops)',
+						name: 'Check Watch Row (From DB Table)',
+						value: 'checkWatchRow',
+						description: 'Checks one DB row (advert or search) for price drop or new adverts and outputs Mattermost alerts + updated row',
+					},
+					{
+						name: 'Add / Update From Krisha Lite Webhook (Static)',
+						value: 'addFromWebhook',
+						description: 'Accepts shared advert or saved search JSON from Krisha Lite app (stored in workflow static data)',
+					},
+					{
+						name: 'Check Updates (Static)',
 						value: 'checkUpdates',
-						description: 'Checks all watched searches and adverts and outputs Mattermost-ready alerts',
+						description: 'Checks all watched searches and adverts in static data and outputs Mattermost-ready alerts',
 					},
 					{ name: 'List Watchlist', value: 'list' },
 					{ name: 'Remove Watch Item', value: 'remove' },
 				],
-				default: 'checkUpdates',
+				default: 'checkWatchRow',
 			},
 			// ---- COMMON PARAMETERS ----
 			{
@@ -344,7 +354,130 @@ export class Krisha implements INodeType {
 			} else if (resource === 'watchlist') {
 				const state = getWatchState(this);
 
-				if (operation === 'addFromWebhook') {
+				if (operation === 'prepareWatchItem') {
+					const body = (items[i]?.json?.body || items[i]?.json || {}) as IDataObject;
+					const itemType = String(body.type || 'advert');
+					const channelId = String(body.channelId || body.channel_id || '').trim();
+					if (itemType === 'advert') {
+						const id = String(body.id || '').trim();
+						if (!id) throw new Error('Missing advert id in webhook payload');
+						let price = Number(body.price || 0);
+						let title = String(body.title || `Объявление #${id}`);
+						if (!price) {
+							const d = await getAdvertDetail(id);
+							price = d.price;
+							title = d.title;
+						}
+						const watchKey = `advert:${id}:${channelId || 'default'}`;
+						out.push({
+							json: {
+								watch_key: watchKey,
+								item_type: 'advert',
+								channel_id: channelId,
+								label: title,
+								advert_id: id,
+								last_price: price,
+								filter_json: {},
+								seen_ids: [],
+								mattermostText: `🔔 **Отслеживание цены включено**\n[${title}](https://krisha.kz/a/show/${id})\nТекущая цена: **${formatPrice(price)}**`,
+							},
+						});
+					} else {
+						const label = String(body.label || 'Сохранённый поиск');
+						const filter = (body.filter || {}) as KrishaSearchParams;
+						const watchKey = `search:${String(body.key || label)}:${channelId || 'default'}`;
+						const initial = await searchAdverts({ ...filter, sort: 'new', limit: 30 });
+						out.push({
+							json: {
+								watch_key: watchKey,
+								item_type: 'search',
+								channel_id: channelId,
+								label,
+								advert_id: '',
+								last_price: 0,
+								filter_json: filter as unknown as IDataObject,
+								seen_ids: initial.adverts.map((a) => a.id),
+								nbTotal: initial.nbTotal,
+								mattermostText: `🔔 **Отслеживание поиска включено**\n**${label}**\nСейчас найдено: **${initial.nbTotal}** объявлений. Уведомлю о новых!`,
+							},
+						});
+					}
+				} else if (operation === 'checkWatchRow') {
+					const row = (items[i]?.json || {}) as IDataObject;
+					const watchKey = String(row.watch_key || '');
+					const itemType = String(row.item_type || 'advert');
+					const channelId = String(row.channel_id || '');
+					const label = String(row.label || '');
+
+					if (itemType === 'advert') {
+						const advId = String(row.advert_id || '');
+						const oldPrice = Number(row.last_price || 0);
+						if (!advId) continue;
+						try {
+							const live = await getAdvertDetail(advId);
+							if (live.price > 0 && oldPrice > 0 && live.price < oldPrice) {
+								const diff = oldPrice - live.price;
+								const pct = ((diff / oldPrice) * 100).toFixed(1);
+								out.push({
+									json: {
+										hasUpdate: true,
+										eventType: 'price_drop',
+										watch_key: watchKey,
+										channel_id: channelId,
+										advert_id: advId,
+										oldPrice,
+										new_last_price: live.price,
+										new_seen_ids: [],
+										mattermostText:
+											`📉 **Цена снизилась на ${formatPrice(diff)} (-${pct}%)!**\n` +
+											`**[${live.title}](${live.url})**\n` +
+											`Было: ~~${formatPrice(oldPrice)}~~ → Стало: **${live.priceDisplay}**\n` +
+											`📍 ${live.address}`,
+									},
+								});
+							}
+						} catch {
+							// Ignore archived/unavailable advert
+						}
+					} else if (itemType === 'search') {
+						const rawFilter = typeof row.filter_json === 'string'
+							? JSON.parse(row.filter_json)
+							: (row.filter_json || {});
+						const rawSeen = typeof row.seen_ids === 'string'
+							? JSON.parse(row.seen_ids)
+							: (Array.isArray(row.seen_ids) ? row.seen_ids : []);
+						const seen = new Set<string>(rawSeen.map(String));
+						try {
+							const res = await searchAdverts({ ...(rawFilter as KrishaSearchParams), sort: 'new', limit: 25 });
+							const fresh = res.adverts.filter((a) => !seen.has(a.id));
+							if (fresh.length > 0) {
+								for (const a of fresh) seen.add(a.id);
+								const updatedSeen = Array.from(seen).slice(-200);
+								for (const a of fresh) {
+									out.push({
+										json: {
+											hasUpdate: true,
+											eventType: 'new_advert',
+											watch_key: watchKey,
+											channel_id: channelId,
+											advert_id: a.id,
+											new_last_price: 0,
+											new_seen_ids: updatedSeen,
+											mattermostText:
+												`🏠 **Новое объявление по поиску «${label}»**\n` +
+												`**[${a.title}](${a.url})** — **${a.priceDisplay}**\n` +
+												`📍 ${a.address}` +
+												(a.complexName ? `\n🏢 ЖК ${a.complexName}` : '') +
+												(a.isOwner ? `\n✅ От хозяина` : ''),
+										},
+									});
+								}
+							}
+						} catch {
+							// Ignore transient search error
+						}
+					}
+				} else if (operation === 'addFromWebhook') {
 					const body = (items[i]?.json?.body || items[i]?.json || {}) as IDataObject;
 					const type = String(body.type || 'advert');
 					if (type === 'advert') {
