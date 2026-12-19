@@ -1,0 +1,37 @@
+{
+  "name": "n8n-nodes-krisha",
+  "version": "1.0.0",
+  "description": "n8n community node for Krisha.kz (search, adverts, map clusters, complexes, and watchlist monitoring for new listings & price drops with Mattermost alerts)",
+  "keywords": [
+    "n8n-community-node-package",
+    "krisha",
+    "kazakhstan",
+    "real-estate",
+    "mattermost"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/darakcheeff/n8n-nodes-krisha",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/darakcheeff/n8n-nodes-krisha.git"
+  },
+  "main": "index.js",
+  "scripts": {
+    "build": "tsc && cp nodes/Krisha/krisha.svg dist/nodes/Krisha/krisha.svg",
+    "dev": "tsc --watch"
+  },
+  "files": [
+    "dist"
+  ],
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "nodes": [
+      "dist/nodes/Krisha/Krisha.node.js"
+    ]
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "n8n-workflow": "^1.50.0",
+    "typescript": "^5.4.0"
+  }
+}
